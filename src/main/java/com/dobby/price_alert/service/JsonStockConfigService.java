@@ -45,7 +45,10 @@ public class JsonStockConfigService {
     public List<DashboardStock> processStocks(Set<String> triggeredToday) {
 
         List<StockConfig> stockConfigs =
-                stockConfigService.loadStockConfig();
+                stockConfigService.loadStockConfig()
+                        .stream()
+                        .filter(stock -> !"US".equalsIgnoreCase(stock.getSheet()))
+                        .toList();
 
         stockConfigs.sort(
                 Comparator.comparing(StockConfig::getSheet)
