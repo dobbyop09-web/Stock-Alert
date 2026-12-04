@@ -54,4 +54,9 @@ jobs:
         run: |
           java -jar target/*.jar \
             --app.runners.yahoo.enabled=true \
-            --app.runners.alert.enabled=false
+            --app.runners.alert.enabled=false \
+            --app.runners.derivatives.enabled=false \
+            --app.runners.fii-data.enabled=false \
+            --app.runners.index-data.enabled=false \
+            --app.runners.option-chain.enabled=false \
+            --app.runners.oi-data.enabled=false
