@@ -53,9 +53,9 @@ public class IndexDataRunner implements CommandLineRunner {
 
         try {
 
-            log.info("Updating India VIX history...");
-
-            vixHistoryService.updateVixHistory();
+//            log.info("Updating India VIX history...");
+//
+//            vixHistoryService.updateVixHistory();
 
         } catch (Exception e) {
 

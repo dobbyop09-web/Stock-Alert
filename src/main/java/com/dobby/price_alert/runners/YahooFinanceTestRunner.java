@@ -18,13 +18,13 @@ public class YahooFinanceTestRunner implements CommandLineRunner {
     @Override
     public void run(String... args) {
 
-        YahooStockData data = yahooFinanceService.getStockData("AAPL");
-
-        System.out.println("Yahoo Finance Test");
-        System.out.println("------------------");
-        System.out.println("Symbol        : " + data.symbol());
-        System.out.println("Current Price : " + data.currentPrice());
-        System.out.println("Low           : " + data.low());
-        System.out.println("Close         : " + data.close());
+//        YahooStockData data = yahooFinanceService.getStockData("AAPL");
+//
+//        System.out.println("Yahoo Finance Test");
+//        System.out.println("------------------");
+//        System.out.println("Symbol        : " + data.symbol());
+//        System.out.println("Current Price : " + data.currentPrice());
+//        System.out.println("Low           : " + data.low());
+//        System.out.println("Close         : " + data.close());
     }
 }
