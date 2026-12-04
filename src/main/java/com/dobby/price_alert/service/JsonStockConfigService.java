@@ -11,6 +11,7 @@ import com.dobby.price_alert.service.kotak.KotakScripLookupService;
 
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -48,7 +49,7 @@ public class JsonStockConfigService {
                 stockConfigService.loadStockConfig()
                         .stream()
                         .filter(stock -> !"US".equalsIgnoreCase(stock.getSheet()))
-                        .toList();
+                        .collect(Collectors.toCollection(ArrayList::new));
 
         stockConfigs.sort(
                 Comparator.comparing(StockConfig::getSheet)
