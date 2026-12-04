@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   stock-alert:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     env:
       DB_URL: ${{ secrets.DB_URL }}
