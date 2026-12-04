@@ -16,6 +16,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import com.dobby.price_alert.dto.nse.derivatives.DerivativesResponse;
 
+import org.apache.hc.client5.http.cookie.CookieStore;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -39,28 +40,34 @@ public class NSEClient {
     @Value("${nse.base.futures-url}")
     private String baseFuturesUrl;
 
-    private String baseFiiUrl = "https://www.nseindia.com/api/fiidiiTradeReact";
+    private String baseFiiUrl = "https://www.nseindia.in/api/fiidiiTradeReact";
 
     private volatile boolean sessionWarm = false;
+    private final CookieStore cookieStore;
 
-    public NSEClient(RestClient nseRestClient) {
+    public NSEClient(RestClient nseRestClient, CookieStore nseCookieStore) {
         this.restClient = nseRestClient;
+        this.cookieStore = nseCookieStore;
     }
 
     /**
      * Visits the homepage so the cookie jar in WebClientConfig picks up a valid session.
      */
+    @Value("${nse.host}")
+    private String host;
+
     public synchronized void warmSession() {
         try {
             restClient.get()
-                    .uri("https://www.nseindia.com/")
+                    .uri(host + "/")
                     .retrieve()
                     .toBodilessEntity();
             sessionWarm = true;
-            log.info("NSE session warmed");
+            log.info("NSE session warmed, cookies: {}",
+                    cookieStore.getCookies().stream().map(c -> c.getName()).toList());
         } catch (Exception e) {
             sessionWarm = false;
-//            log.warn("Failed to warm NSE session: {}", e.getMessage());
+            log.warn("Failed to warm NSE session: {}", e.getMessage());
         }
     }
 
@@ -82,7 +89,7 @@ public class NSEClient {
                 .toUri();
 
         String referer = UriComponentsBuilder
-                .fromUriString("https://www.nseindia.com/get-quotes/equity")
+                .fromUriString("https://www.nseindia.in/get-quotes/equity")
                 .queryParam("symbol", symbol)
                 .queryParam("series", series)
                 .build()
@@ -136,7 +143,7 @@ public class NSEClient {
         }
         URI  uri = UriComponentsBuilder.fromUriString(baseIndexUrl).build().toUri();
 
-        String refer = UriComponentsBuilder.fromUriString("https://www.nseindia.com/api/allIndices").build().encode().toUriString();
+        String refer = "https://www.nseindia.in/market-data/live-market-indices";
 
         String body = getWithSessionRetry(uri, refer);
         if (body == null || body.isBlank()) {
@@ -155,7 +162,7 @@ public class NSEClient {
             warmSession();
         }
         URI uri = UriComponentsBuilder.fromUriString(baseFiiUrl).build().toUri();
-        String refer = UriComponentsBuilder.fromUriString("https://www.nseindia.com/reports/fii-dii").build().encode().toUriString();
+        String refer = UriComponentsBuilder.fromUriString("https://www.nseindia.in/reports/fii-dii").build().encode().toUriString();
         String body = getWithSessionRetry(uri, refer);
         if (body == null || body.isBlank()) {
             throw new RuntimeException("Empty response from NSE for Fii Dii");
@@ -181,7 +188,7 @@ public class NSEClient {
                 .toUri();
 
         String referer = UriComponentsBuilder
-                .fromUriString("https://www.nseindia.com/get-quotes/derivatives")
+                .fromUriString("https://www.nseindia.in/get-quotes/derivatives")
                 .build()
                 .toUriString();
 
@@ -224,7 +231,7 @@ public class NSEClient {
             """.replaceAll("\\s+", " ");
 
         URI uri = UriComponentsBuilder
-                .fromUriString("https://www.nseindia.com/api/reports")
+                .fromUriString("https://www.nseindia.in/api/reports")
                 .queryParam("archives", archivesJson)
                 .queryParam("date",
                         date.format(DateTimeFormatter.ofPattern(
@@ -235,7 +242,7 @@ public class NSEClient {
                 .encode(StandardCharsets.UTF_8)
                 .toUri();
 
-        String referer = "https://www.nseindia.com/all-reports-derivatives";
+        String referer = "https://www.nseindia.in/all-reports-derivatives";
 
         log.info("Downloading participant-wise OI report for {}", date);
 
@@ -250,13 +257,13 @@ public class NSEClient {
         }
 
         URI uri = UriComponentsBuilder
-                .fromUriString("https://www.nseindia.com/api/option-chain-contract-info")
+                .fromUriString("https://www.nseindia.in/api/option-chain-contract-info")
                 .queryParam("symbol", symbol)
                 .build()
                 .encode(StandardCharsets.UTF_8)
                 .toUri();
 
-        String referer = "https://www.nseindia.com/option-chain";
+        String referer = "https://www.nseindia.in/option-chain";
 
         log.info("Fetching option chain expiry dates for {}", symbol);
 
@@ -285,7 +292,7 @@ public class NSEClient {
         }
 
         URI uri = UriComponentsBuilder
-                .fromUriString("https://www.nseindia.com/api/option-chain-v3")
+                .fromUriString("https://www.nseindia.in/api/option-chain-v3")
                 .queryParam("type", "Indices")
                 .queryParam("symbol", symbol)
                 .queryParam("expiry", expiry)
@@ -293,7 +300,7 @@ public class NSEClient {
                 .encode(StandardCharsets.UTF_8)
                 .toUri();
 
-        String referer = "https://www.nseindia.com/option-chain";
+        String referer = "https://www.nseindia.in/option-chain";
 
         log.info("Fetching {} option chain for expiry {}", symbol, expiry);
 
@@ -338,7 +345,7 @@ public class NSEClient {
 
         URI uri = UriComponentsBuilder
                 .fromUriString(
-                        "https://www.nseindia.com/api/historicalOR/vixhistory"
+                        "https://www.nseindia.in/api/historicalOR/vixhistory"
                 )
                 .queryParam("from", fromDate.format(formatter))
                 .queryParam("to", toDate.format(formatter))
@@ -347,7 +354,7 @@ public class NSEClient {
                 .toUri();
 
         String referer =
-                "https://www.nseindia.com/reports-indices-historical-vix";
+                "https://www.nseindia.in/reports-indices-historical-vix";
 
         log.info(
                 "Fetching NSE VIX history from {} to {}",

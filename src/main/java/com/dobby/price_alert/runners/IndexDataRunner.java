@@ -67,7 +67,13 @@ public class IndexDataRunner implements CommandLineRunner {
 
 
         log.info("Fetching index data...");
-        IndexResponseData response = client.getIndexData();
+        IndexResponseData response = null;
+
+        try {
+            response = client.getIndexData();
+        } catch (Exception e) {
+            log.error("NSE fetch failed: {}", e.getMessage());
+        }
 
         Map<String, IndexData> indexMap =
                 response.getData()
