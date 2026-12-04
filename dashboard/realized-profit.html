@@ -1726,7 +1726,13 @@
       display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
       background: rgba(45,212,191,.1); color: #2DD4BF
     }
-  </style>
+  
+    /* USD → INR (US stocks) */
+    #fxBtn.fx-on { color:#2DD4BF; border-color:rgba(45,212,191,.35); }
+    #fxBtn.fx-warn { color:#F5A623; border-color:rgba(245,166,35,.4); }
+    #fxBtn:disabled { opacity:.6; cursor:wait; }
+    .fx-sub { display:block; font-size:9.5px; font-weight:500; color:#7f92a6; margin-top:1px; }
+</style>
      <link rel="stylesheet" href="css/universal-search.css">
 </head>
 <body>
@@ -1830,6 +1836,7 @@
           </div>
         </div>
         <div class="topbar-right">
+          <button class="btn-ghost" id="fxBtn" type="button" style="display:none" title="US trades are converted to INR using the USD/INR rate on each buy and sell date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg><span id="fxBtnText">$ → ₹</span></button>
           <div class="etf-toggle-group" id="instrumentToggleGroup">
             <button type="button" class="etf-toggle-btn active" data-mode="all">All</button>
             <button type="button" class="etf-toggle-btn" data-mode="stock">Stocks</button>
@@ -2237,9 +2244,10 @@ async function loadCompanyLogos() {
       async function loadData() {
         if (!sessionToken) return;
         try {
-          const [portfolioRes, dashRes] = await Promise.all([
+          const [portfolioRes, dashRes, usRes] = await Promise.all([
             fetch(`${API_BASE}/portfolio.json`, { headers: { Authorization: `Bearer ${sessionToken}` } }),
             fetch(`${API_BASE}/dashboard-data`),
+            fetch(`${API_BASE}/dashboard-us`).catch(() => null),
           ]);
           if (portfolioRes.status === 401) { handleExpired(); return; }
           if (portfolioRes.ok) {
@@ -2253,8 +2261,20 @@ async function loadCompanyLogos() {
               if (item.symbol) symbolDataMap[item.symbol.toUpperCase()] = item;
             });
           }
+          // US stocks (Zerodha): same shape, sheet "US"
+          if (usRes && usRes.ok) {
+            const us = await usRes.json();
+            (Array.isArray(us) ? us : []).forEach(item => {
+              if (!item || !item.symbol) return;
+              const sym = item.symbol.toUpperCase();
+              symbolDataMap[sym] = { ...item, sheet: item.sheet || "US" };
+              usSymbols.add(sym);
+            });
+            try { localStorage.setItem(US_KEY, JSON.stringify([...usSymbols])); } catch (e) { }
+          }
         } catch (e) { }
         render();
+        ensureRates();
       }
 
       function handleExpired() { clearToken(); sessionToken = null; updateAuthUI(false, ""); openModal(); }
@@ -2307,11 +2327,152 @@ async function loadCompanyLogos() {
         return Math.max(0, Math.round((b - a) / 86400000));
       }
 
+
+      // ── USD → INR for US stocks (actual, date-wise) ───────────────────────
+      // A US trade's INR figures use the USD/INR rate on its buy date (cost) and on its
+      // sell date (proceeds), so the INR profit includes the currency move.
+      const FXH_KEY = "usdInrHistory", FXL_KEY = "usdInrLatest", US_KEY = "usSymbols";
+      let fxHist = {};          // "YYYY-MM-DD" -> rate
+      let fxLatest = null;      // { rate, date, on }
+      let usSymbols = new Set();
+      const fxVolatile = new Set();   // dates answered with the latest rate (not cached for later)
+      try { fxHist = JSON.parse(localStorage.getItem(FXH_KEY) || "{}") || {}; } catch (e) { }
+      try { const l = JSON.parse(localStorage.getItem(FXL_KEY) || "null"); if (l && l.rate > 0) fxLatest = l; } catch (e) { }
+      try { usSymbols = new Set(JSON.parse(localStorage.getItem(US_KEY) || "[]")); } catch (e) { }
+
+      const isUs = sym => usSymbols.has(String(sym || "").trim().toUpperCase());
+      const dkey = d => { const s = String(d || "").slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ""; };
+      const todayKey = () => new Date().toISOString().slice(0, 10);
+      const rateOn = d => { const k = dkey(d); const r = k ? Number(fxHist[k]) : NaN; return r > 0 ? r : null; };
+
+      async function getUsdInrRate(date) {
+        const response = await fetch(
+          "https://api.frankfurter.dev/v2/rate/usd/inr" + (date ? "?date=" + encodeURIComponent(date) : "")
+        );
+
+        if (!response.ok) {
+          throw new Error("Unable to fetch USD/INR rate");
+        }
+
+        const data = await response.json();
+
+        return {
+          rate: data.rate,
+          date: data.date
+        };
+      }
+
+      function saveFx() {
+        try {
+          const keep = {}; Object.keys(fxHist).forEach(k => { if (!fxVolatile.has(k)) keep[k] = fxHist[k]; });
+          localStorage.setItem(FXH_KEY, JSON.stringify(keep));
+          if (fxLatest) localStorage.setItem(FXL_KEY, JSON.stringify(fxLatest));
+        } catch (e) { }
+      }
+
+      // Fetch every missing date (4 at a time). Returns how many rates are still missing.
+      async function fetchRates(dates, needLatest) {
+        const need = [...new Set(dates.map(dkey).filter(Boolean))].filter(k => !(Number(fxHist[k]) > 0));
+        let missing = 0, i = 0;
+        const recent = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
+
+        async function ensureLatest() {
+          if (fxLatest && fxLatest.on === todayKey()) return true;
+          try {
+            const r = await getUsdInrRate();
+            if (!(r.rate > 0)) throw new Error("bad rate");
+            fxLatest = { rate: Number(r.rate), date: r.date, on: todayKey() };
+            return true;
+          } catch (e) { return !!fxLatest; }
+        }
+        async function worker() {
+          while (i < need.length) {
+            const k = need[i++];
+            try {
+              const r = await getUsdInrRate(k);
+              if (r.rate > 0) fxHist[k] = Number(r.rate); else throw new Error("bad rate");
+            } catch (e) {
+              // Very recent dates may not be published yet — use the latest rate for them (not cached)
+              if (k >= recent && await ensureLatest()) { fxHist[k] = fxLatest.rate; fxVolatile.add(k); }
+              else missing++;
+            }
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(4, need.length) }, worker));
+        if (needLatest && !(await ensureLatest())) missing++;
+        saveFx();
+        return missing;
+      }
+
+      async function loadUsSymbols(onItem) {
+        try {
+          const res = await fetch(`${API_BASE}/dashboard-us`);
+          if (!res.ok) return;
+          const data = await res.json();
+          (Array.isArray(data) ? data : []).forEach(r => {
+            if (!r || !r.symbol) return;
+            usSymbols.add(String(r.symbol).trim().toUpperCase());
+            if (onItem) onItem(r);
+          });
+          try { localStorage.setItem(US_KEY, JSON.stringify([...usSymbols])); } catch (e) { }
+        } catch (e) { console.warn("Unable to load /dashboard-us", e); }
+      }
+
+      const fmtQty = n => (Math.round(Number(n) * 10000) / 10000).toLocaleString("en-IN", { maximumFractionDigits: 4 });
+      const curOf = sym => isUs(sym) ? "$" : "₹";
+
+      let fxBusy = false;
+      function setFxBtn(text, cls, title) {
+        const btn = document.getElementById("fxBtn"), txt = document.getElementById("fxBtnText");
+        if (!btn || !txt) return;
+        txt.textContent = text;
+        btn.classList.toggle("fx-on", cls === "on"); btn.classList.toggle("fx-warn", cls === "warn");
+        if (title) btn.title = title;
+      }
+      async function ensureRates() {
+        const { dates, needLatest } = collectFxNeeds();
+        const btn = document.getElementById("fxBtn");
+        const has = dates.length > 0 || needLatest;
+        if (btn) btn.style.display = has ? "" : "none";
+        if (!has || fxBusy) return;
+        fxBusy = true; if (btn) btn.disabled = true;
+        setFxBtn("Fetching USD/INR…");
+        const missing = await fetchRates(dates, needLatest);
+        fxBusy = false; if (btn) btn.disabled = false;
+        const n = new Set(dates.map(dkey).filter(Boolean)).size;
+        if (missing) setFxBtn(`${missing} rate${missing === 1 ? "" : "s"} missing — retry`, "warn", "Some USD/INR rates could not be fetched, so those US trades are left out of the ₹ totals. Click to retry.");
+        else setFxBtn(`$ → ₹ · ${n} date${n === 1 ? "" : "s"}`, "on", "US trades are converted to INR using the USD/INR rate on each buy date (cost) and sell date (proceeds), from Frankfurter. Click to refresh.");
+        onRatesReady();
+      }
+      document.getElementById("fxBtn").addEventListener("click", ensureRates);
+
+      function collectFxNeeds() {
+        const dates = []; let needLatest = false;
+        closedTransactions.forEach(t => { if (isUs(t.symbol)) dates.push(t.buyDate, t.sellDate); });
+        holdings.forEach(h => {
+          if (!isUs(h.symbol)) return;
+          needLatest = true;
+          (Array.isArray(h.lots) && h.lots.length ? h.lots : [h]).forEach(l => dates.push(l.buyDate));
+        });
+        return { dates, needLatest };
+      }
+      function onRatesReady() { render(); }
+
+      // Closed trade → INR. US trades: cost at the buy-date rate, proceeds at the sell-date rate.
       function tradeInfo(t) {
-        const qty = t.quantity || 1, buy = parseFloat(t.buyPrice), sell = parseFloat(t.sellPrice);
+        const qty = Number(t.quantity) || 1, buy = parseFloat(t.buyPrice), sell = parseFloat(t.sellPrice);
         if (!isFinite(buy) || !isFinite(sell)) return { pnl: NaN, pct: NaN, cost: NaN };
-        const cost = buy * qty, pnl = (sell - buy) * qty;
-        return { pnl, pct: cost ? (pnl / cost) * 100 : NaN, cost };
+        if (!isUs(t.symbol)) {
+          const cost = buy * qty, pnl = (sell - buy) * qty;
+          return { pnl, pct: cost ? (pnl / cost) * 100 : NaN, cost };
+        }
+        const costUsd = buy * qty, soldUsd = sell * qty, pnlUsd = soldUsd - costUsd;
+        const fs = rateOn(t.sellDate);
+        const approx = !dkey(t.buyDate);   // no buy date saved → sell-date rate used for the cost too
+        const fb = approx ? fs : rateOn(t.buyDate);
+        if (!fs || !fb) return { pnl: NaN, pct: NaN, cost: NaN, usd: true, pending: true, costUsd, pnlUsd };   // dropped from totals until the rate arrives
+        const cost = costUsd * fb, pnl = soldUsd * fs - cost;
+        return { pnl, pct: cost ? (pnl / cost) * 100 : NaN, cost, usd: true, costUsd, soldUsd, pnlUsd, fxBuy: fb, fxSell: fs, approx };
       }
 
       function curPriceOf(h) {
@@ -2324,9 +2485,23 @@ async function loadCompanyLogos() {
       }
 
       function holdingInfo(h) {
-        const qty = h.quantity || 1, buy = parseFloat(h.buyPrice);
+        const qty = Number(h.quantity) || 1, buy = parseFloat(h.buyPrice);
         const cp = curPriceOf(h);
         if (!isFinite(cp) || !isFinite(buy)) return null;
+        if (isUs(h.symbol)) {
+          // Open US position: each lot's cost at the rate on its buy date, value at today's rate.
+          if (!fxLatest) return null;
+          const lots = Array.isArray(h.lots) && h.lots.length ? h.lots : [{ quantity: qty, buyPrice: buy, buyDate: h.buyDate }];
+          let cost = 0;
+          for (const l of lots) {
+            const lq = parseFloat(l.quantity) || 0, lb = parseFloat(l.buyPrice) || 0;
+            const fb = dkey(l.buyDate) ? rateOn(l.buyDate) : fxLatest.rate;
+            if (!fb) return null;
+            cost += lq * lb * fb;
+          }
+          const pnl = cp * qty * fxLatest.rate - cost;
+          return { pnl, pct: cost ? (pnl / cost) * 100 : NaN, cost, cp, usd: true };
+        }
         const cost = buy * qty, pnl = (cp - buy) * qty;
         return { pnl, pct: cost ? (pnl / cost) * 100 : NaN, cost, cp };
       }
@@ -2557,6 +2732,7 @@ async function loadCompanyLogos() {
         "Manufacturing": { svg: '<path d="M3 21V11l6 4V11l6 4V8l6 4v9H3Z"/>', color: '#5B9EFF' },
         "Mfg.": { svg: '<path d="M3 21V11l6 4V11l6 4V8l6 4v9H3Z"/>', color: '#5B9EFF' },
         "Metal": { svg: '<circle cx="12" cy="12" r="2"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(120 12 12)"/>', color: '#8BC34A' },
+        "US": { svg: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>', color: '#60A5FA' },
         "Other": { svg: '<rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/>', color: '#C026D3' },
         "Misc": { svg: '<rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/>', color: '#C026D3' },
         "OilEnergy": { svg: '<path d="M12 2s6 6.5 6 11.5a6 6 0 0 1-12 0C6 8.5 12 2 12 2Z"/>', color: '#FB923C' },
@@ -2582,6 +2758,7 @@ async function loadCompanyLogos() {
         "Energy": "Energy sector with mixed performance",
         "Reality": "Real estate riding the housing upcycle",
         "Realty": "Real estate riding the housing upcycle",
+        "US": "US equities — booked in USD, shown in INR",
         "Other": "Diversified positions across sectors",
         "Misc": "Diversified positions across sectors",
       };
@@ -2873,16 +3050,19 @@ async function loadCompanyLogos() {
           const { pnl, pct } = t.info;
           const cls = pnl >= 0 ? "pos" : "neg";
           const sign = pnl >= 0 ? "+" : "";
+          const us = t.info.usd, c$ = us ? "$" : "₹";
+          const fxTip = us ? escHtmlFull(`Cost at ₹${t.info.fxBuy.toFixed(2)}/$ (buy date) · proceeds at ₹${t.info.fxSell.toFixed(2)}/$ (sell date)${t.info.approx ? " · no buy date saved, sell-date rate used for cost" : ""}`) : "";
+          const usdSub = us ? `<span class="fx-sub">${t.info.pnlUsd >= 0 ? "+" : "-"}$${fmtMoney(Math.abs(t.info.pnlUsd))}</span>` : "";
           return `<tr>
             <td>${start + i + 1}</td>
             <td><div class="sym-badge">${logoHtml(t.symbol, avatarColor(t.symbol))}<strong style="font-size:11px">${escHtmlFull(t.symbol || "—")}</strong></div></td>
             <td><span class="type-pill type-delivery">BUY</span></td>
             <td>${fmtDate(t.buyDate)}</td>
             <td>${fmtDate(t.sellDate)}</td>
-            <td class="num">${t.quantity || 1}</td>
-            <td class="num">₹${fmtMoney(t.buyPrice)}</td>
-            <td class="num">₹${fmtMoney(t.sellPrice)}</td>
-            <td class="num"><span class="badge ${cls}">${sign}₹${fmtMoney(Math.abs(pnl))}</span></td>
+            <td class="num">${fmtQty(t.quantity || 1)}</td>
+            <td class="num">${c$}${fmtMoney(t.buyPrice)}</td>
+            <td class="num">${c$}${fmtMoney(t.sellPrice)}</td>
+            <td class="num"><span class="badge ${cls}" title="${fxTip}">${sign}₹${fmtMoney(Math.abs(pnl))}</span>${usdSub}</td>
             <td class="num"><span class="badge ${cls}">${isFinite(pct) ? (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%" : "—"}</span></td>
             <td class="num">${t.days !== null ? t.days + "d" : "—"}</td>
             <td><span class="status-pill">Closed</span></td>
@@ -2911,8 +3091,8 @@ async function loadCompanyLogos() {
       /* CSV export */
       function exportCSV() {
         if (!allValid.length) return;
-        const h = "Symbol,Qty,Buy Price,Sell Price,Profit/Loss,Return %,Buy Date,Sell Date,Holding Days";
-        const rows = allValid.map(t => [t.symbol, t.quantity || 1, t.buyPrice, t.sellPrice, t.info.pnl.toFixed(2), t.info.pct.toFixed(2), t.buyDate, t.sellDate, t.days !== null ? t.days : ""].join(","));
+        const h = "Symbol,Qty,Buy Price,Sell Price,Profit/Loss (INR),Return %,Buy Date,Sell Date,Holding Days,Currency,USD/INR at buy,USD/INR at sell";
+        const rows = allValid.map(t => [t.symbol, t.quantity || 1, t.buyPrice, t.sellPrice, t.info.pnl.toFixed(2), t.info.pct.toFixed(2), t.buyDate, t.sellDate, t.days !== null ? t.days : "", t.info.usd ? "USD" : "INR", t.info.fxBuy || "", t.info.fxSell || ""].join(","));
         const csv = [h, ...rows].join("\n");
         const blob = new Blob([csv], { type: "text/csv" });
         const url = URL.createObjectURL(blob);

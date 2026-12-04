@@ -34,6 +34,7 @@ public class OpenInterestPositionRunner implements CommandLineRunner {
 
         if (!runnerExecutionSelector.shouldRun("oi-data")) {
             log.info("Skipping Open Interest Position Runner in manual execution mode.");
+
             return;
         }
 

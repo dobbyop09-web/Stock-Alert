@@ -832,12 +832,13 @@ const SECTOR_ICONS = {
   oilenergy: SVG_O+'<path d="M12 2s6 6.5 6 11.5a6 6 0 0 1-12 0C6 8.5 12 2 12 2Z"/></svg>',
   etf: SVG_O+'<path d="M12 3a9 9 0 1 0 9 9h-9V3Z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15V3.5Z"/></svg>',
   reality: SVG_O+'<path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-6h6v6"/></svg>',
+  us: SVG_O+'<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>',
   nbfc: SVG_O+'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h3"/><circle cx="15.5" cy="16.5" r="2.5"/><path d="M15.5 15v3"/></svg>',
 };
 const SECTOR_ICON_DEFAULT = SVG_O+'<rect x="3" y="3" width="18" height="18" rx="3"/></svg>';
 const SECTOR_COLORS = {
   bank:"#2DD4BF", manufacturing:"#5B9EFF", fmcg:"#FACC15", health:"#4ADE80", metal:"#8BC34A", capitalmarket:"#38BDF8",
-  oilenergy:"#FB923C", defence:"#E5484D", etf:"#E6B17E", auto:"#818CF8", misc:"#C026D3", it:"#C084FC", reality:"#F472B6"
+  oilenergy:"#FB923C", defence:"#E5484D", etf:"#E6B17E", auto:"#818CF8", misc:"#C026D3", it:"#C084FC", reality:"#F472B6", us:"#60A5FA"
 };
 const SECTOR_COLOR_DEFAULT = "#9CA3AF";
 const hexToRgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`; };
@@ -985,19 +986,48 @@ function sectorColor(name) {
 }
 const sectorIcon = name => SECTOR_ICONS[String(name||"").toLowerCase()] || SECTOR_ICON_DEFAULT;
 
+// ── US sheet support ──
+const isUS = sheet => String(sheet || "").trim().toUpperCase() === "US";
+const VALID_STATUSES = ["Triggered", "Near", "Watch", "Far"];
+function normalizeFeedStatus(r) {
+  const given = VALID_STATUSES.find(s => s.toLowerCase() === String(r.status || "").toLowerCase());
+  if (given) return given;                       // e.g. "ABOVE" is not one of ours -> recompute
+  const price = Number(r.currentPrice), alert = Number(r.alertPrice);
+  const low = r.dayLow != null ? Number(r.dayLow) : null;
+  const d = r.distance != null ? Number(r.distance) : (alert ? ((price - alert) / alert) * 100 : null);
+  if (d == null || Number.isNaN(d)) return "Far";
+  if (d <= 0 || (low != null && low <= alert)) return "Triggered";
+  if (d <= 5) return "Near";
+  if (d <= 15) return "Watch";
+  return "Far";
+}
+async function fetchUsRows() {
+  try {
+    const res = await fetch(`${API_BASE}/dashboard-us?t=${Date.now()}`);
+    if (!res.ok) throw new Error("Status " + res.status);
+    const rows = await res.json();
+    if (!Array.isArray(rows)) return [];
+    return rows.filter(r => r && r.symbol).map(r => ({ ...r, sheet: r.sheet || "US", status: normalizeFeedStatus(r) }));
+  } catch (e) {
+    console.warn("Unable to load /dashboard-us", e);
+    return [];                                   // never break the India data
+  }
+}
+
 async function loadConfig() {
   try {
-    const [cfgRes, liveRes] = await Promise.all([
+    const [cfgRes, liveRes, usRows] = await Promise.all([
       fetch(CONFIG_URL + "?t=" + Date.now()),
-      fetch(`${API_BASE}/dashboard-data?t=${Date.now()}`)
+      fetch(`${API_BASE}/dashboard-data?t=${Date.now()}`),
+      fetchUsRows()
     ]);
     let feedRows = [];
     if (cfgRes.ok) configData = await cfgRes.json();
-    if (liveRes.ok) {
-      feedRows = await liveRes.json();
-      liveData = {};
-      feedRows.forEach(r => { if (r.symbol) liveData[r.symbol.toUpperCase()] = r; });
-    }
+    if (liveRes.ok) feedRows = await liveRes.json();
+    // /dashboard-us is the single source for the US sheet
+    feedRows = feedRows.filter(r => String(r.sheet || "").toLowerCase() !== "us").concat(usRows);
+    liveData = {};
+    feedRows.forEach(r => { if (r.symbol) liveData[r.symbol.toUpperCase()] = r; });
     const canon = {};
     const canonical = n => { const k = String(n||"").toLowerCase(); return k ? (canon[k] ||= n) : n; };
     configData.forEach(r => { if (r.sheet) r.sheet = canonical(r.sheet); });
@@ -1231,7 +1261,9 @@ const STATUS_ICONS = {
   Watch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2.5 12s3.5-5 9.5-5 9.5 5 9.5 5-3.5 5-9.5 5-9.5-5-9.5-5Z"/><circle cx="12" cy="12" r="2.5"/></svg>',
   Far: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="8.5" y1="12" x2="15.5" y2="12"/></svg>'
 };
-const money = v => "₹" + Number(v).toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 });
+const money = (v, sheet) => isUS(sheet)
+  ? "$" + Number(v).toLocaleString("en-US", { minimumFractionDigits:2, maximumFractionDigits:2 })
+  : "₹" + Number(v).toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 });
 
 function sectorBadge(sheet) {
   const key = String(sheet||"").toLowerCase();
@@ -1273,7 +1305,7 @@ function rowHtml(r, info) {
     + (ut ? `<span class="dist-was" title="Distance in dashboard-data before your update">was ${ut.prevDistance>0?"+":""}${ut.prevDistance.toFixed(1)}%</span>` : "");
   const s = esc(r.symbol), sh = esc(r.sheet || "");
   const editing = inlineEdit === r.symbol;
-  const alertCell = editing ? `<input class="inline-input" type="number" step="any" min="0" value="${esc(r.alertPrice)}">` : money(r.alertPrice);
+  const alertCell = editing ? `<input class="inline-input" type="number" step="any" min="0" value="${esc(r.alertPrice)}">` : money(r.alertPrice, r.sheet);
   const actions = editing
     ? `<button class="btn-icon save" data-act="save-inline" title="Save (Enter)">${ICON_SAVE}</button><button class="btn-icon cancel" data-act="cancel-inline" title="Cancel (Esc)">${ICON_X}</button>`
     : `<button class="btn-icon edit" data-act="edit" title="Edit alert">${ICON_EDIT}</button>
@@ -1292,7 +1324,7 @@ function rowHtml(r, info) {
   return `
     <tr data-sym="${s}" data-sheet="${sh}">
       <td>${symbolCell(r, info)}</td>
-      <td class="num">${price!=null?`<div class="price-cell"><span class="price">${money(price)}</span>${chgStr}</div>`:"—"}</td>
+      <td class="num">${price!=null?`<div class="price-cell"><span class="price">${money(price, r.sheet)}</span>${chgStr}</div>`:"—"}</td>
       <td class="num alert-cell${editing ? " editing" : ""}" ${editing ? "" : 'title="Click to edit"'}>${alertCell}</td>
       <td class="num">${distStr}</td>
       <td><span class="badge ${badgeCls}">${STATUS_ICONS[status]}${status}</span></td>
@@ -1619,7 +1651,7 @@ function bulkRender() {
   const chk = 'style="accent-color:#2DD4BF;width:14px;height:14px;cursor:pointer;vertical-align:middle"';
   box.innerHTML = `<table style="width:100%;border-collapse:collapse"><thead><tr><th ${th} width="30"><input type="checkbox" id="bulkAll" title="Select / deselect all" ${chk}></th><th ${th}>Symbol</th><th ${th}>Price</th><th ${th}>Alert</th><th ${th}>New alert</th></tr></thead><tbody>`
     + bulkItems.map(i => { const on = !bulkExcluded.has(i.sym);
-        return `<tr style="${on ? "" : "opacity:.4"}"><td ${td}><input type="checkbox" class="bulk-chk" data-sym="${esc(i.sym)}" ${on ? "checked" : ""} ${chk}></td><td ${td}>${esc(i.sym)}</td><td ${td}>${i.price != null ? money(i.price) : "—"}</td><td ${td}>${money(i.oldAlert)}</td><td ${td}><b style="color:${i.still ? "#F5A623" : "#2DD4BF"}">${money(i.newAlert)}</b></td></tr>`; }).join("")
+        return `<tr style="${on ? "" : "opacity:.4"}"><td ${td}><input type="checkbox" class="bulk-chk" data-sym="${esc(i.sym)}" ${on ? "checked" : ""} ${chk}></td><td ${td}>${esc(i.sym)}</td><td ${td}>${i.price != null ? money(i.price, i.sheet) : "—"}</td><td ${td}>${money(i.oldAlert, i.sheet)}</td><td ${td}><b style="color:${i.still ? "#F5A623" : "#2DD4BF"}">${money(i.newAlert, i.sheet)}</b></td></tr>`; }).join("")
     + "</tbody></table>";
   const all = $("bulkAll");
   all.checked = sel.length === bulkItems.length;
