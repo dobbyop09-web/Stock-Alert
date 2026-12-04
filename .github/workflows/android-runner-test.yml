@@ -1,0 +1,18 @@
+name: Android Runner Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: [self-hosted, Linux, ARM64]
+
+    steps:
+      - name: Check system
+        run: |
+          echo "Runner is working!"
+          uname -a
+          java -version
+          mvn -version
+          free -h
+          df -h
