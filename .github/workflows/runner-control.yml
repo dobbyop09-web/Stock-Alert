@@ -73,8 +73,16 @@ jobs:
       - name: Build
         run: mvn clean package -DskipTests
 
+
       - name: Run Selected Runners
         run: |
           java -jar target/*.jar \
             --app.execution-mode=manual \
-            --app.runner-selection="${RUNNER_SELECTION}"
+            --app.runner-selection="${RUNNER_SELECTION}" \
+            --app.runners.alert.enabled=false \
+            --app.runners.derivatives.enabled=true \
+            --app.runners.fii-data.enabled=true \
+            --app.runners.index-data.enabled=true \
+            --app.runners.option-chain.enabled=true \
+            --app.runners.yahoo.enabled=true
+     
