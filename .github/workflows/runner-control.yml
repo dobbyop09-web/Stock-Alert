@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   runner-control:
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: ubuntu-24.04
 
     env:
       DB_URL: ${{ secrets.DB_URL }}
