@@ -35,6 +35,7 @@ jobs:
       MOBILE: ${{ secrets.MOBILE }}
       MPIN: ${{ secrets.MPIN }}
       TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
+      APP_RUNNERS_YAHOO_ENFORCE_TIME_RESTRICTION: true
 
     steps:
       - name: Checkout Code
