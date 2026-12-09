@@ -134,7 +134,7 @@
     #bulkDeleteBtn:disabled{opacity:.45;cursor:not-allowed}
 
     .sym-cell{display:flex;align-items:center;gap:8px}
-    .sym-cell-logo-wrap{width:24px;height:24px;position:relative;flex:0 0 24px}.sym-cell-logo{width:24px;height:24px;border-radius:50%;object-fit:contain;background:#fff;padding:2px;display:block}.sym-cell-fallback{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#0B0F11;flex-shrink:0}.sym-cell-text{display:flex;flex-direction:column;gap:2px;min-width:0}.sym-name-row{display:flex;align-items:center;gap:6px;min-width:0}.sym-name{font-size:13px;font-weight:700;color:#EDF5FF;white-space:nowrap}.broker-marker{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;font-size:8px;font-weight:800;line-height:1;color:#dce8f4;background:rgba(245,166,35,.10);border:1px solid rgba(245,166,35,.28);box-shadow:0 0 0 2px rgba(245,166,35,.03);flex:0 0 16px;cursor:default}.broker-marker:hover{background:rgba(245,166,35,.16);border-color:rgba(245,166,35,.42)}
+    .sym-cell-logo-wrap{width:24px;height:24px;position:relative;flex:0 0 24px}.sym-cell-logo{width:24px;height:24px;border-radius:50%;object-fit:contain;background:#fff;padding:2px;display:block}.sym-cell-fallback{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#0B0F11;flex-shrink:0}.sym-cell-text{display:flex;flex-direction:column;gap:2px;min-width:0}.sym-name-row{display:flex;align-items:center;gap:6px;min-width:0}.sym-name{font-size:13px;font-weight:700;color:#EDF5FF;white-space:nowrap}.broker-marker{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;font-size:8px;font-weight:800;line-height:1;color:#dce8f4;background:rgba(245,166,35,.10);border:1px solid rgba(245,166,35,.28);box-shadow:0 0 0 2px rgba(245,166,35,.03);flex:0 0 16px;cursor:default}.broker-marker:hover{background:rgba(245,166,35,.16);border-color:rgba(245,166,35,.42)}.broker-marker.zerodha{background:rgba(91,158,255,.10);border-color:rgba(91,158,255,.30);box-shadow:0 0 0 2px rgba(91,158,255,.03)}.broker-marker.zerodha:hover{background:rgba(91,158,255,.18);border-color:rgba(91,158,255,.45)}
     .sym-exch{font-size:10px;color:#3a5060;font-weight:500}
 
     /* ── Broker scope / source UI ── */
@@ -593,6 +593,12 @@
                 <span class="scope-label">Kotak Only</span>
               </label>
 
+              <label class="broker-scope-toggle" for="zerodhaToggle" title="Show only GTT orders that are placed on Zerodha">
+                <span class="scope-dot"></span>
+                <input type="checkbox" id="zerodhaToggle">
+                <span class="scope-label">Zerodha Only</span>
+              </label>
+
               <div class="toolbar-actions">
                 <button class="btn-reset" id="resetBtn">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -687,6 +693,13 @@
       <span class="broker-checkbox-copy">
         <span class="broker-checkbox-title">Also on Kotak</span>
         <span class="broker-checkbox-desc">Mark this GTT as also placed on Kotak</span>
+      </span>
+    </label>
+    <label class="broker-checkbox-field" for="editZerodhaBroker" style="display:flex;margin-top:8px;text-transform:none;letter-spacing:0;font-size:inherit">
+      <input type="checkbox" id="editZerodhaBroker">
+      <span class="broker-checkbox-copy">
+        <span class="broker-checkbox-title">Also on Zerodha</span>
+        <span class="broker-checkbox-desc">Mark this GTT as also placed on Zerodha</span>
       </span>
     </label>
     <div class="error-text" id="editGttError"></div>
@@ -800,6 +813,16 @@
             <span class="broker-checkbox-copy">
               <span class="broker-checkbox-title">Also on Kotak</span>
               <span class="broker-checkbox-desc">Store this GTT as being placed on Kotak as well</span>
+            </span>
+          </label>
+        </div>
+
+        <div class="form-group span2">
+          <label class="broker-checkbox-field" for="gttZerodhaBroker">
+            <input type="checkbox" id="gttZerodhaBroker">
+            <span class="broker-checkbox-copy">
+              <span class="broker-checkbox-title">Also on Zerodha</span>
+              <span class="broker-checkbox-desc">Store this GTT as being placed on Zerodha as well</span>
             </span>
           </label>
         </div>
@@ -953,7 +976,7 @@ async function loadCompanyLogos() {
   let gttType       = "Buy";
   let bulkDeleteMode = false;
   let selectedOrders = new Set();
-  let showAllBrokers = false;
+  let brokerScope = "";   // "" = Primary view, "kotak" or "zerodha" = that broker only
   let sortKey = null;
   let sortDirection = null;
   const PRIMARY_BROKER = "Primary";
@@ -1048,6 +1071,7 @@ async function loadCompanyLogos() {
   const createGttModal = document.getElementById("createGttModal");
   const editGttModal   = document.getElementById("editGttModal");
   const allBrokersToggle = document.getElementById("allBrokersToggle");
+  const zerodhaToggle = document.getElementById("zerodhaToggle");
 
   /* ══════════════════════════════════════
      CUSTOM DROPDOWN COMPONENT
@@ -1289,22 +1313,26 @@ async function loadCompanyLogos() {
     return list.map(v => String(v || "").trim()).filter(Boolean);
   }
 
-  function isKotakOrder(o) {
-    return getOrderBrokers(o).some(b => b.toLowerCase().includes("kotak"));
-  }
+  const hasBroker = (o, key) => getOrderBrokers(o).some(b => b.toLowerCase().includes(key));
+  function isKotakOrder(o)   { return hasBroker(o, "kotak"); }
+  function isZerodhaOrder(o) { return hasBroker(o, "zerodha"); }
 
   function getPersistedBrokers(o) {
     const current = getOrderBrokers(o);
     return current.length ? current.slice() : [PRIMARY_BROKER];
   }
 
-  function buildBrokersForSave(existingOrder, kotakChecked) {
-    const brokers = getPersistedBrokers(existingOrder);
+  function buildBrokersForSave(existingOrder, kotakChecked, zerodhaChecked) {
+    let brokers = getPersistedBrokers(existingOrder);
     if (!brokers.some(b => b.toLowerCase() === PRIMARY_BROKER.toLowerCase())) brokers.unshift(PRIMARY_BROKER);
-    for (let i = brokers.length - 1; i >= 0; i--) {
-      if (!kotakChecked && brokers[i].toLowerCase().includes("kotak")) brokers.splice(i, 1);
-    }
+    brokers = brokers.filter(b => {
+      const l = b.toLowerCase();
+      if (!kotakChecked && l.includes("kotak")) return false;
+      if (!zerodhaChecked && l.includes("zerodha")) return false;
+      return true;
+    });
     if (kotakChecked && !brokers.some(b => b.toLowerCase().includes("kotak"))) brokers.push("Kotak");
+    if (zerodhaChecked && !brokers.some(b => b.toLowerCase().includes("zerodha"))) brokers.push("Zerodha");
     return Array.from(new Set(brokers));
   }
 
@@ -1315,17 +1343,17 @@ async function loadCompanyLogos() {
   }
 
   // Broker scope: default view shows the primary broker's GTTs.
-  // When the broker checkbox is enabled, show only orders that exist on Kotak.
-  // This includes orders that are on both Primary and Kotak because they still
-  // represent a Kotak GTT and should be included in the broker-only view.
+  // When a broker checkbox (Kotak / Zerodha) is enabled, show only orders that exist on
+  // that broker — including orders that are on both Primary and that broker.
   function getBrokerScopedOrders() {
-    return showAllBrokers
-      ? gttOrders.filter(o => isKotakOrder(o))
-      : gttOrders.filter(o => isPrimaryBrokerOrder(o));
+    if (brokerScope === "kotak")   return gttOrders.filter(o => isKotakOrder(o));
+    if (brokerScope === "zerodha") return gttOrders.filter(o => isZerodhaOrder(o));
+    return gttOrders.filter(o => isPrimaryBrokerOrder(o));
   }
 
   function buildBrokerMarker(o) {
-    return isKotakOrder(o) ? `<span class="broker-marker" title="Also on Kotak" aria-label="Also on Kotak">K</span>` : "";
+    return (isKotakOrder(o)   ? `<span class="broker-marker" title="Also on Kotak" aria-label="Also on Kotak">K</span>` : "")
+         + (isZerodhaOrder(o) ? `<span class="broker-marker zerodha" title="Also on Zerodha" aria-label="Also on Zerodha">Z</span>` : "");
   }
 
   /* ── Amount calculation ── */
@@ -2060,6 +2088,7 @@ async function loadCompanyLogos() {
     document.getElementById("editCondPrice").value = editingOrder.conditionPrice || "";
     document.getElementById("editQuantity").value  = editingOrder.quantity || "";
     document.getElementById("editKotakBroker").checked = isKotakOrder(editingOrder);
+    document.getElementById("editZerodhaBroker").checked = isZerodhaOrder(editingOrder);
     document.getElementById("editGttError").textContent = "";
     document.getElementById("editGttHint").textContent = `Editing ${editingOrder.symbol} (${editingOrder.type})`;
     editGttModal.classList.add("show");
@@ -2086,7 +2115,8 @@ async function loadCompanyLogos() {
     saveBtn.textContent = "Saving…";
 
     const kotakChecked = document.getElementById("editKotakBroker").checked;
-    const updatedBrokers = buildBrokersForSave(editingOrder, kotakChecked);
+    const zerodhaChecked = document.getElementById("editZerodhaBroker").checked;
+    const updatedBrokers = buildBrokersForSave(editingOrder, kotakChecked, zerodhaChecked);
     const ok = await patchGttFields(editingOrder.id, { conditionPrice: price, quantity: qty, brokers: updatedBrokers });
     saveBtn.disabled = false;
     saveBtn.textContent = "Save Changes";
@@ -2225,7 +2255,15 @@ async function loadCompanyLogos() {
   });
 
   allBrokersToggle.addEventListener("change", e => {
-    showAllBrokers = e.target.checked;
+    brokerScope = e.target.checked ? "kotak" : "";
+    if (e.target.checked) zerodhaToggle.checked = false;
+    selectedOrders.clear();
+    render();
+  });
+
+  zerodhaToggle.addEventListener("change", e => {
+    brokerScope = e.target.checked ? "zerodha" : "";
+    if (e.target.checked) allBrokersToggle.checked = false;
     selectedOrders.clear();
     render();
   });
@@ -2235,7 +2273,8 @@ async function loadCompanyLogos() {
     searchQ = "";
     ddType.reset(); ddOrder.reset(); ddSeg.reset();
     allBrokersToggle.checked = false;
-    showAllBrokers = false;
+    zerodhaToggle.checked = false;
+    brokerScope = "";
     sortKey = null;
     sortDirection = null;
     updateSortIndicators();
@@ -2308,6 +2347,7 @@ async function loadCompanyLogos() {
 
   document.getElementById("createGttBtn").addEventListener("click", () => {
     document.getElementById("gttKotakBroker").checked = false;
+    document.getElementById("gttZerodhaBroker").checked = false;
     createGttModal.classList.add("show");
     updateConditionLabel();
     updatePreview();
@@ -2354,7 +2394,7 @@ async function loadCompanyLogos() {
       targetPrice:    isFinite(tgtP) && tgtP > 0 ? tgtP : null,
       buyPrice:       gttType === "Sell" && isFinite(buyP) && buyP > 0 ? buyP : null,
       quantity:       qty,
-      brokers:        [PRIMARY_BROKER, ...(document.getElementById("gttKotakBroker").checked ? ["Kotak"] : [])],
+      brokers:        [PRIMARY_BROKER, ...(document.getElementById("gttKotakBroker").checked ? ["Kotak"] : []), ...(document.getElementById("gttZerodhaBroker").checked ? ["Zerodha"] : [])],
       status:         "Active",
       createdOn:      nowISO()
     };
@@ -2449,7 +2489,8 @@ async function loadCompanyLogos() {
   /* ── Init ── */
   async function init() {
     allBrokersToggle.checked = false;
-    showAllBrokers = false;
+    zerodhaToggle.checked = false;
+    brokerScope = "";
     await loadCompanyLogos();
     sessionToken = readToken();
     if (sessionToken) {

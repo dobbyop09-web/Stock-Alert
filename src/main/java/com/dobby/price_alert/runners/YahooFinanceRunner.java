@@ -1,11 +1,8 @@
 package com.dobby.price_alert.runners;
 
-import com.dobby.price_alert.dto.DashboardUsStock;
-import com.dobby.price_alert.dto.StockConfig;
-import com.dobby.price_alert.dto.YahooStockData;
+import com.dobby.price_alert.dto.*;
+import com.dobby.price_alert.service.*;
 import com.dobby.price_alert.service.DashboardUsJsonService;
-import com.dobby.price_alert.service.StockConfigService;
-import com.dobby.price_alert.service.YahooFinanceService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
@@ -17,6 +14,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 @Component
 @RequiredArgsConstructor
@@ -31,12 +29,15 @@ public class YahooFinanceRunner implements CommandLineRunner {
     private final StockConfigService stockConfigService;
     private final YahooFinanceService yahooFinanceService;
     private final DashboardUsJsonService dashboardUsJsonService;
-
+    private final StockAlertService stockAlertService;
+    private final StockProcessingService stockProcessingService;
     @Override
     public void run(String... args) {
 
         log.info("========== US STOCK DASHBOARD RUNNER STARTED ==========");
 
+        Set<String> triggeredToday =
+                stockAlertService.getAllTriggeredToday();
         List<StockConfig> usStocks = stockConfigService.loadStockConfig()
                 .stream()
                 .filter(stock -> "US".equalsIgnoreCase(stock.getSheet()))
@@ -49,7 +50,7 @@ public class YahooFinanceRunner implements CommandLineRunner {
         for (StockConfig config : usStocks) {
 
             try {
-                DashboardUsStock stock = processStock(config);
+                DashboardUsStock stock = processStock(config, triggeredToday);
 
                 if (stock != null) {
                     dashboardStocks.add(stock);
@@ -69,13 +70,40 @@ public class YahooFinanceRunner implements CommandLineRunner {
         log.info("========== US STOCK DASHBOARD RUNNER COMPLETED ==========");
     }
 
-    private DashboardUsStock processStock(StockConfig config) {
+
+    private DashboardUsStock processStock(
+            StockConfig config,
+            Set<String> triggeredToday) {
 
         log.info("Fetching Yahoo Finance data for: {}", config.getSymbol());
 
         YahooStockData yahooData =
                 yahooFinanceService.getStockData(config.getSymbol());
 
+        // Convert Yahoo Finance response to MarketData
+        MarketData marketData = new MarketData();
+
+        marketData.setCompanyName(yahooData.companyName());
+        marketData.setCurrentPrice(yahooData.currentPrice().doubleValue());
+        marketData.setDayLow(yahooData.low().doubleValue());
+        marketData.setPreviousPrice(yahooData.close().doubleValue());
+        marketData.setChangePercent(yahooData.changePercent().doubleValue());
+        marketData.setMarketCap(0);
+
+        // Reuse existing alert processing:
+        // Telegram notification + duplicate prevention + alert history
+        stockProcessingService.processStock(
+                config.getSymbol(),
+                yahooData.companyName(),
+                config.getSheet(),
+                config.getAlertPrice(),
+                marketData,
+                triggeredToday,
+                null,
+                null
+        );
+
+        // Preserve the existing US dashboard structure
         DashboardUsStock stock = new DashboardUsStock();
 
         stock.setSymbol(yahooData.symbol());
@@ -114,4 +142,6 @@ public class YahooFinanceRunner implements CommandLineRunner {
 
         return stock;
     }
+
+
 }
