@@ -5139,6 +5139,7 @@
       let closedTransactionsSnapshot = [];
       let depositsSnapshot = [];
       let lastPortfolioCurrentValue = 0;
+      let lastPortfolioUsMissing = false;   // true while a US holding has no USD/INR rate (XIRR would be understated)
       let depositRange = "ALL";
       let depositChartType = "line"; // "line" | "bar"
       let saleIndex = null;
@@ -5188,7 +5189,8 @@
       function inBrokerView(x) { return brokerView === "all" || brokerOf(x) === brokerView; }
       function brokerHoldings() { return holdings.filter(inBrokerView); }
       function brokerClosed() { return closedTransactions.filter(inBrokerView); }
-      function brokerDeposits() { return deposits.filter(inBrokerView); }
+      // Deposits (Invested Amount From Bank) and XIRR are account-wide: they do NOT change with the broker filter.
+      function brokerDeposits() { return deposits; }
       function sameSymbol(a, b) { return (a.symbol || "").trim().toUpperCase() === (b.symbol || "").trim().toUpperCase(); }
       function brokerSortKey(h) { return h && h._merged ? h._brokers.map(id => brokerInfo(id).short).sort().join("") : brokerLabel(brokerOf(h)); }
       // A holding's purchases as a plain list (single-entry holdings have no `lots` array).
@@ -5275,11 +5277,11 @@
         try { localStorage.setItem(BROKER_VIEW_KEY, brokerView); } catch (e) {}
         syncBrokerColor();
         closeRowMenu();
-        // Keep the deposit form coherent with the new view
+        // Deposits are account-wide; just keep the form's default broker coherent with the new view
         if (editingDepositId && !brokerDeposits().some(d => d.id === editingDepositId)) resetDepositForm();
         else if (!editingDepositId) depositBrokerSelect.value = defaultBrokerForNew();
         updateDepositAddNote();            // "Total added" + recent deposits list
-        renderTable();                     // table, KPI cards (incl. XIRR), insights, sector donut
+        renderTable();                     // table, KPI cards, insights, sector donut (Invested Amount / XIRR stay all-broker)
         renderEquityWidget();
         if (depositOverlay.classList.contains("visible")) renderDepositModal();
         if (sectorOverlay.classList.contains("visible")) renderSectorSummary();
@@ -6131,6 +6133,7 @@
       function depositXirrValue() {
         const dl = brokerDeposits();
         if (!dl.length) return null;
+        if (lastPortfolioUsMissing) return null;   // don't show a wrong XIRR — needs the USD/INR rate for US holdings
         const cfs = dl
           .map(d => ({ date: new Date(d.date), amount: -(parseFloat(d.amount) || 0) }))
           .filter(cf => !isNaN(cf.date) && cf.amount !== 0);
@@ -7152,7 +7155,7 @@
           <div class="deposit-recent-row${d.id === editingDepositId ? " editing" : ""}" data-id="${escHtml(d.id)}">
             <div class="deposit-recent-info">
               <div class="deposit-recent-amt">₹${fmtMoney(d.amount)}</div>
-              <div class="deposit-recent-date">${escHtml(fmtDate(d.date))}${brokerView === "all" ? " · " + escHtml(brokerLabel(brokerOf(d))) : ""}</div>
+              <div class="deposit-recent-date">${escHtml(fmtDate(d.date))} · ${escHtml(brokerLabel(brokerOf(d)))}</div>
             </div>
             <div class="deposit-recent-actions">
               <button type="button" class="deposit-recent-edit" title="Edit" aria-label="Edit deposit">
@@ -8125,7 +8128,7 @@ async function loadCompanyLogos() {
 //         data.sectors.length;
 // }
 let sectorSortField="invested", sectorSortDir="desc";
-function renderSectorHoldings(name,row,scroll=true){const d=buildSectorData().sectors.find(x=>x.sector===name);if(!d)return;document.querySelectorAll("#sectorSummaryBody tr").forEach(x=>x.classList.remove("sector-selected"));row?.classList.add("sector-selected");document.getElementById("sectorHoldingsTitle").textContent=d.sector+" Holdings";document.getElementById("sectorHoldingsMeta").textContent=d.stockCount+" stock"+(d.stockCount===1?"":"s");document.getElementById("sectorHoldingsBody").innerHTML=d.holdings.map(h=>{const q=qtyOf(h),b=parseFloat(h.buyPrice),c=curPriceOf(h),i=b*q,v=c*q,g=v-i,p=i?g/i*100:0,cl=g>=0?"sector-positive":"sector-negative";return `<tr><td>${escHtml((h.symbol||"—").toUpperCase())}</td><td>${q}</td><td>₹${fmtMoney(i)}</td><td>₹${fmtMoney(v)}</td><td class="${cl}">${g>=0?"+":"-"}₹${fmtMoney(Math.abs(g))}</td><td class="${cl}">${p>=0?"+":""}${p.toFixed(2)}%</td></tr>`}).join("");const card=document.getElementById("sectorHoldingsCard");card.classList.add("visible");if(scroll)card.scrollIntoView({behavior:"smooth",block:"nearest"})}
+function renderSectorHoldings(name,row,scroll=true){const d=buildSectorData().sectors.find(x=>x.sector===name);if(!d)return;document.querySelectorAll("#sectorSummaryBody tr").forEach(x=>x.classList.remove("sector-selected"));row?.classList.add("sector-selected");document.getElementById("sectorHoldingsTitle").textContent=d.sector+" Holdings";document.getElementById("sectorHoldingsMeta").textContent=d.stockCount+" stock"+(d.stockCount===1?"":"s");document.getElementById("sectorHoldingsBody").innerHTML=d.holdings.map(h=>{const q=qtyOf(h),b=parseFloat(h.buyPrice),c=curPriceOf(h),f=fxOf(h.symbol),k=isFinite(f)?f:1,i=b*q*k,v=c*q*k,g=v-i,p=i?g/i*100:0,cl=g>=0?"sector-positive":"sector-negative";return `<tr><td>${escHtml((h.symbol||"—").toUpperCase())}</td><td>${q}</td><td>₹${fmtMoney(i)}</td><td>₹${fmtMoney(v)}</td><td class="${cl}">${g>=0?"+":"-"}₹${fmtMoney(Math.abs(g))}</td><td class="${cl}">${p>=0?"+":""}${p.toFixed(2)}%</td></tr>`}).join("");const card=document.getElementById("sectorHoldingsCard");card.classList.add("visible");if(scroll)card.scrollIntoView({behavior:"smooth",block:"nearest"})}
 function renderSectorSummary(){const data=buildSectorData(),body=document.getElementById("sectorSummaryBody");body.innerHTML="";if(!data.sectors.length){body.innerHTML='<tr><td colspan="8" class="sector-table-empty">No sector data available</td></tr>';document.getElementById("sectorHoldingsCard").classList.remove("visible");return}const sectors=[...data.sectors].sort((a,b)=>{if(sectorSortField==="sector"){const r=a.sector.localeCompare(b.sector);return sectorSortDir==="asc"?r:-r}const r=(a[sectorSortField]||0)-(b[sectorSortField]||0);return sectorSortDir==="asc"?r:-r});sectors.forEach((x)=>{const icon=getSectorIcon(x.sector),c=icon.color,r=document.createElement("tr");r.dataset.sector=x.sector;r.innerHTML=`<td><div class="sector-name-cell"><span class="sector-icon-badge" style="color:${c};background:${hexToRgba(c,.16)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icon.svg}</svg></span><span>${escHtml(x.sector)}</span></div></td><td>₹${fmtMoney(x.invested)}</td><td>₹${fmtMoney(x.currentValue)}</td><td class="${x.gainLoss>=0?"sector-positive":"sector-negative"}">${x.gainLoss>=0?"+":"-"}₹${fmtMoney(Math.abs(x.gainLoss))}</td><td class="${x.gainLossPct>=0?"sector-positive":"sector-negative"}">${x.gainLossPct>=0?"+":""}${x.gainLossPct.toFixed(1)}%</td><td><div class="sector-allocation-cell"><div class="sector-allocation-bar"><span style="width:${Math.min(Math.max(x.allocationPct,0),100)}%;background:${c}"></span></div><span>${x.allocationPct.toFixed(1)}%</span></div></td><td>${x.stockCount}</td><td class="sector-row-arrow">›</td>`;r.addEventListener("click",()=>renderSectorHoldings(x.sector,r));body.appendChild(r)});document.querySelectorAll(".sector-th-sort").forEach(b=>{const a=b.dataset.sectorSort===sectorSortField;b.classList.toggle("active",a);b.querySelector(".sector-sort-arrow").textContent=a?(sectorSortDir==="asc"?"▲":"▼"):""});const first=body.querySelector("tr[data-sector]");if(first)renderSectorHoldings(first.dataset.sector,first,false)}
       function chgOf(h) {
         const sd = symbolDataMap[(h.symbol || "").toUpperCase()];
@@ -8314,14 +8317,16 @@ function renderSectorSummary(){const data=buildSectorData(),body=document.getEle
       }
       const fmtInt = n => Math.round(n).toLocaleString("en-IN");
       const fmtQty = n => (Math.round(n * 10000) / 10000).toLocaleString("en-IN", { maximumFractionDigits: 4 });
+      const fxRow = sym => { const f = fxOf(sym); return isFinite(f) ? f : 1; };
+      const usdRaw = sym => isUsSym(sym) && !usdInr;   // US stock but no rate loaded → rows stay in $
       const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
       // Group rows per symbol: value, qty, latest date
       function mbGroup(items, valueOf) {
         const map = {};
         items.forEach(p => {
-          const a = map[p.sym] || (map[p.sym] = { sym: p.sym, value: 0, qty: 0, date: "" });
-          a.value += p.qty * valueOf(p); a.qty += p.qty;
+          const a = map[p.sym] || (map[p.sym] = { sym: p.sym, value: 0, qty: 0, date: "", usd: usdRaw(p.sym) });
+          a.value += p.qty * valueOf(p) * fxRow(p.sym); a.qty += p.qty;
           if (p.date > a.date) a.date = p.date;
         });
         return Object.values(map).map(r => {
@@ -8334,10 +8339,10 @@ function renderSectorSummary(){const data=buildSectorData(),body=document.getEle
       function mbGroupBought(items) {
         const map = {};
         items.forEach(p => {
-          const a = map[p.sym] || (map[p.sym] = { sym: p.sym, value: 0, qty: 0, date: "", soldQty: 0, booked: 0 });
-          a.value += p.qty * p.price; a.qty += p.qty;
+          const a = map[p.sym] || (map[p.sym] = { sym: p.sym, value: 0, qty: 0, date: "", soldQty: 0, booked: 0, usd: usdRaw(p.sym) });
+          a.value += p.qty * p.price * fxRow(p.sym); a.qty += p.qty;
           if (p.date > a.date) a.date = p.date;
-          if (p.sellPrice != null) { a.soldQty += p.qty; a.booked += p.qty * (p.sellPrice - p.price); }
+          if (p.sellPrice != null) { a.soldQty += p.qty; a.booked += p.qty * (p.sellPrice - p.price) * fxRow(p.sym); }
         });
         return Object.values(map).map(r => {
           const sd = symbolDataMap[r.sym];
@@ -8399,15 +8404,15 @@ function renderSectorSummary(){const data=buildSectorData(),body=document.getEle
           let tag = "";
           if (r.soldQty > 0) {
             const full = r.soldQty >= r.qty - 1e-9;
-            const pnl = `${r.booked >= 0 ? "+" : "−"}₹${fmtInt(Math.abs(r.booked))}`;
+            const pnl = `${r.booked >= 0 ? "+" : "−"}${r.usd ? "$" : "₹"}${fmtInt(Math.abs(r.booked))}`;
             tag = `<em class="mb-sold-tag ${r.booked >= 0 ? "profit" : "loss"}" title="${full ? "Fully sold" : `Sold ${fmtQty(r.soldQty)} of ${fmtQty(r.qty)} shares`} · ${r.booked >= 0 ? "Profit" : "Loss"} booked ${pnl}">${full ? "Booked" : "Part booked"}</em>`;
           }
           return `<tr>
             <td class="left"><div class="sym-badge">${symAvatarHtml(r.sym)}<span>${escHtml(r.sym)}</span>${tag}</div></td>
             <td class="left">${sectorCellHtml(r.sym)}</td>
-            <td class="buy">${fmtMoney(r.value)}</td>
+            <td class="buy">${r.usd ? "$" : ""}${fmtMoney(r.value)}</td>
             <td>${fmtQty(r.qty)}</td>
-            <td>${fmtMoney(r.avg)}</td>
+            <td>${r.usd ? "$" : ""}${fmtMoney(r.avg)}</td>
             <td>${fmtDate(r.date)}</td>
           </tr>`;
         }).join("");
@@ -8430,9 +8435,9 @@ function renderSectorSummary(){const data=buildSectorData(),body=document.getEle
           return `<tr>
             <td class="left"><div class="sym-badge">${symAvatarHtml(r.sym)}<span>${escHtml(r.sym)}</span></div></td>
             <td class="left">${sectorCellHtml(r.sym)}</td>
-            <td class="sell">${fmtMoney(r.value)}</td>
+            <td class="sell">${r.usd ? "$" : ""}${fmtMoney(r.value)}</td>
             <td>${fmtQty(r.qty)}</td>
-            <td>${fmtMoney(r.avg)}</td>
+            <td>${r.usd ? "$" : ""}${fmtMoney(r.avg)}</td>
             <td>${fmtDate(r.date)}</td>
             <td><span class="mb-status ${partial ? "partial" : ""}" title="${partial ? "Part of this position (bought before this exit) is still held" : "Fully sold"}">${partial ? "Partial" : "Sold"}</span></td>
           </tr>`;
@@ -8955,10 +8960,14 @@ function renderSectorSummary(){const data=buildSectorData(),body=document.getEle
 
         // Full-portfolio current value (drives XIRR / the deposit modal) always
         // reflects every holding, independent of the ETF view toggle below.
+        // Account-wide on purpose (all brokers): XIRR / Invested Amount ignore the broker filter.
         let fullCurrentValue = 0;
-        brokerHoldings().forEach(h => {
+        lastPortfolioUsMissing = false;
+        holdings.forEach(h => {
           const cur = curPriceOf(h), qty = qtyOf(h);
-          const fxF = fxOf(h.symbol); if (isFinite(cur) && isFinite(fxF)) fullCurrentValue += cur * qty * fxF;
+          const fxF = fxOf(h.symbol);
+          if (isFinite(cur) && !isFinite(fxF)) lastPortfolioUsMissing = true;   // US holding but no USD/INR rate yet
+          if (isFinite(cur) && isFinite(fxF)) fullCurrentValue += cur * qty * fxF;
         });
         lastPortfolioCurrentValue = fullCurrentValue;
 
@@ -9044,13 +9053,13 @@ function renderSectorSummary(){const data=buildSectorData(),body=document.getEle
             </div>
           </div>
           <div class="kpi-val">₹${fmtMoney(totalDeposited)}</div>
-          <div class="kpi-note">${brokerDeposits().length ? `Total deposits added${brokerView !== "all" ? " · " + brokerLabel(brokerView) : ""}` : `No deposits yet`}</div>
+          <div class="kpi-note">${brokerDeposits().length ? `Total deposits added · all brokers` : `No deposits yet`}</div>
         </div>
         <div class="kpi-index-divider"></div>
         <div class="kpi-index-snip" id="depositXirrSnip" title="View investment details">
           <div class="kpi-index-name">XIRR (On Deposits)</div>
           <div class="kpi-index-val ${xirrCls}">${xirrTxt}</div>
-          <div class="kpi-index-last">Since first deposit</div>
+          <div class="kpi-index-last">${lastPortfolioUsMissing ? "Get USD/INR rate for US holdings" : "Since first deposit · all brokers"}</div>
         </div>`;
           depDiv.addEventListener("click", openDepositModal);
           depDiv.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDepositModal(); } });
@@ -9142,7 +9151,8 @@ function renderSectorSummary(){const data=buildSectorData(),body=document.getEle
         const sectorTotals = {}; let total = 0;
         visibleHoldings.forEach(h => {
           const cur = curPriceOf(h); if (!isFinite(cur)) return;
-          const value = cur * qtyOf(h);
+          const fxF = fxOf(h.symbol); if (!isFinite(fxF)) return;   // US stock, no USD/INR rate yet (same as Sector Summary)
+          const value = cur * qtyOf(h) * fxF;
           const sd = symbolDataMap[(h.symbol || "").toUpperCase()];
           const sector = (sd && sd.sector) || "Other";
           sectorTotals[sector] = (sectorTotals[sector] || 0) + value; total += value;

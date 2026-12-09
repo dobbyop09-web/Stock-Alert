@@ -53,10 +53,17 @@ public class StockProcessingService {
         double marketCap =
                 marketData.getMarketCap();
 
-        String screenerUrl =
-                "https://www.screener.in/company/"
-                        + symbol
-                        + "/consolidated";
+        String screenerUrl;
+
+        if ("US".equalsIgnoreCase(sheet)) {
+            screenerUrl = "https://stockanalysis.com/stocks/"
+                    + symbol.toLowerCase()
+                    + "/";
+        } else {
+            screenerUrl = "https://www.screener.in/company/"
+                    + symbol
+                    + "/consolidated";
+        }
 
         AlertStatus alertStatus =
                 stockAlertService.shouldSendAlert(
