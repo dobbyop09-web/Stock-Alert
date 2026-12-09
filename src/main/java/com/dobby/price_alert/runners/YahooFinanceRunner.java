@@ -5,6 +5,7 @@ import com.dobby.price_alert.service.*;
 import com.dobby.price_alert.service.DashboardUsJsonService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
@@ -12,6 +13,8 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -31,9 +34,31 @@ public class YahooFinanceRunner implements CommandLineRunner {
     private final DashboardUsJsonService dashboardUsJsonService;
     private final StockAlertService stockAlertService;
     private final StockProcessingService stockProcessingService;
+
+    @Value("${app.runners.yahoo.enforce-time-restriction:false}")
+    private boolean enforceTimeRestriction;
+
     @Override
     public void run(String... args) {
 
+        if (enforceTimeRestriction) {
+
+            LocalTime currentTime = LocalTime.now(
+                    ZoneId.of("Asia/Kolkata")
+            );
+
+            LocalTime startTime = LocalTime.of(10, 0);
+            LocalTime endTime = LocalTime.of(17, 30);
+
+            if (!currentTime.isBefore(startTime)
+                    && currentTime.isBefore(endTime)) {
+
+                log.info("Yahoo Finance Runner skipped due to IST time restriction. Current time: {}",
+                        currentTime);
+
+                return;
+            }
+        }
         log.info("========== US STOCK DASHBOARD RUNNER STARTED ==========");
 
         Set<String> triggeredToday =
