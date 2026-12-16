@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   runner-control:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
 
     env:
       DB_URL: ${{ secrets.DB_URL }}
