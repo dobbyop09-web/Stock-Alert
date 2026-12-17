@@ -3,11 +3,13 @@ package com.dobby.price_alert.runners;
 import com.dobby.price_alert.constants.PortfolioConstants;
 import com.dobby.price_alert.constants.SheetType;
 import com.dobby.price_alert.dto.DashboardStock;
+import com.dobby.price_alert.dto.DashboardUsStock;
 import com.dobby.price_alert.dto.KotakScrip;
 import com.dobby.price_alert.dto.StockConfig;
 import com.dobby.price_alert.dto.portfolio.PortfolioData;
 import com.dobby.price_alert.dto.portfolio.PortfolioSnapshot;
 import com.dobby.price_alert.service.*;
+import com.dobby.price_alert.service.DashboardUsJsonService;
 import com.dobby.price_alert.service.kotak.KotakScripLookupService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +35,7 @@ public class AlertRunner implements CommandLineRunner {
 
     private final CsvReaderService csvReaderService;
     private final DashboardJsonService dashboardJsonService;
+    private final DashboardUsJsonService dashboardUsJsonService;
     private final DashBoardMetaDataService dashBoardMetaDataService;
     private final StockAlertService stockAlertService;
     private final PortfolioSnapshotService portfolioSnapshotService;
@@ -47,12 +50,14 @@ public class AlertRunner implements CommandLineRunner {
     public AlertRunner(
             CsvReaderService csvReaderService,
             DashboardJsonService dashboardJsonService,
+            DashboardUsJsonService dashboardUsJsonService,
             DashBoardMetaDataService dashBoardMetaDataService,
             StockAlertService stockAlertService,
             PortfolioSnapshotService portfolioSnapshotService, KotakScripLookupService kotakScripLookupService, MarketDataToggleService marketDataToggleService, StockConfigService stockConfigService, JsonStockConfigService jsonStockConfigService, RunnerExecutionSelector runnerExecutionSelector
     ) {
         this.csvReaderService = csvReaderService;
         this.dashboardJsonService = dashboardJsonService;
+        this.dashboardUsJsonService = dashboardUsJsonService;
         this.dashBoardMetaDataService = dashBoardMetaDataService;
         this.stockAlertService = stockAlertService;
         this.portfolioSnapshotService = portfolioSnapshotService;
@@ -106,10 +111,10 @@ public class AlertRunner implements CommandLineRunner {
         /*
          * Read all configured sheets.
          */
-       // Map<String, KotakScrip> scripMap = new HashMap<>();
-       // if("KOTAK".equalsIgnoreCase(marketDataProvider)){
-         //    scripMap = kotakScripLookupService.loadNseScripMap();
-       // }
+        // Map<String, KotakScrip> scripMap = new HashMap<>();
+        // if("KOTAK".equalsIgnoreCase(marketDataProvider)){
+        //    scripMap = kotakScripLookupService.loadNseScripMap();
+        // }
 
 
 //        for (SheetType sheet : SheetType.values()) {
@@ -171,14 +176,27 @@ public class AlertRunner implements CommandLineRunner {
 
     private void updatePortfolioSnapshots() {
 
+        List<DashboardUsStock> usDashboard;
+        try {
+            usDashboard = dashboardUsJsonService.readLatest();
+            log.info("Loaded {} US dashboard records for portfolio snapshots",
+                    usDashboard.size());
+        } catch (Exception e) {
+            // A US dashboard read failure must not prevent Indian snapshots.
+            log.error("Could not load US dashboard for portfolio snapshots; continuing with Indian holdings only", e);
+            usDashboard = Collections.emptyList();
+        }
+
         updatePortfolioSnapshot(
                 PortfolioConstants.DOBBY_PORTFOLIO,
-                PortfolioConstants.DOBBY_PORTFOLIO_HISTORY
+                PortfolioConstants.DOBBY_PORTFOLIO_HISTORY,
+                usDashboard
         );
 
         updatePortfolioSnapshot(
                 PortfolioConstants.AMAN_PORTFOLIO,
-                PortfolioConstants.AMAN_PORTFOLIO_HISTORY
+                PortfolioConstants.AMAN_PORTFOLIO_HISTORY,
+                usDashboard
         );
     }
 
@@ -191,7 +209,8 @@ public class AlertRunner implements CommandLineRunner {
 
     private void updatePortfolioSnapshot(
             String portfolioObjectKey,
-            String historyObjectKey
+            String historyObjectKey,
+            List<DashboardUsStock> usDashboard
     ) {
 
         try {
@@ -205,71 +224,66 @@ public class AlertRunner implements CommandLineRunner {
                     );
 
 
-            /*
-             * ====================================================
-             * STOCK SNAPSHOT
-             * ====================================================
-             */
-
+            // Indian equities: INR values, type=STOCK.
             PortfolioSnapshot stockSnapshot =
                     portfolioSnapshotService.calculateSnapshot(
                             portfolioData,
                             dashboard,
+                            usDashboard,
                             "STOCK"
                     );
-
-
             portfolioSnapshotService.saveDailySnapshot(
                     historyObjectKey,
                     stockSnapshot
             );
-
-
             log.info(
-                    "STOCK portfolio snapshot updated: {}",
-                    portfolioObjectKey
-            );
-
-            log.info(
-                    "STOCK | Invested: {}, Current: {}, P&L: {}%",
+                    "INDIA STOCK | Invested: {}, Current: {}, P&L: {}% | Holdings: {}",
                     stockSnapshot.getInvestedValue(),
                     stockSnapshot.getCurrentValue(),
-                    stockSnapshot.getProfitLossPercent()
+                    stockSnapshot.getProfitLossPercent(),
+                    stockSnapshot.getHoldingCount()
             );
 
+            // US equities: USD values, type=US. These are never combined
+            // with the Indian STOCK snapshot in the stored history.
+            PortfolioSnapshot usSnapshot =
+                    portfolioSnapshotService.calculateSnapshot(
+                            portfolioData,
+                            dashboard,
+                            usDashboard,
+                            "US"
+                    );
+            portfolioSnapshotService.saveDailySnapshot(
+                    historyObjectKey,
+                    usSnapshot
+            );
+            log.info(
+                    "US STOCK | Invested: {} USD, Current: {} USD, P&L: {}% | Holdings: {}",
+                    usSnapshot.getInvestedValue(),
+                    usSnapshot.getCurrentValue(),
+                    usSnapshot.getProfitLossPercent(),
+                    usSnapshot.getHoldingCount()
+            );
 
-            /*
-             * ====================================================
-             * ETF SNAPSHOT
-             * ====================================================
-             */
-
+            // ETFs remain independent from both Indian and US equities.
             PortfolioSnapshot etfSnapshot =
                     portfolioSnapshotService.calculateSnapshot(
                             portfolioData,
                             dashboard,
+                            usDashboard,
                             "ETF"
                     );
-
-
             portfolioSnapshotService.saveDailySnapshot(
                     historyObjectKey,
                     etfSnapshot
             );
-
-
             log.info(
-                    "ETF portfolio snapshot updated: {}",
-                    portfolioObjectKey
-            );
-
-            log.info(
-                    "ETF | Invested: {}, Current: {}, P&L: {}%",
+                    "ETF | Invested: {}, Current: {}, P&L: {}% | Holdings: {}",
                     etfSnapshot.getInvestedValue(),
                     etfSnapshot.getCurrentValue(),
-                    etfSnapshot.getProfitLossPercent()
+                    etfSnapshot.getProfitLossPercent(),
+                    etfSnapshot.getHoldingCount()
             );
-
 
         } catch (Exception e) {
 
