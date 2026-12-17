@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 
 @Service
@@ -43,4 +44,35 @@ public class DashboardUsJsonService {
             throw new RuntimeException("Failed to generate US dashboard JSON", e);
         }
     }
+    /**
+     * Reads the latest US dashboard from R2 for portfolio snapshots.
+     * A missing dashboard is treated as an empty US stock list.
+     */
+    public List<DashboardUsStock> readLatest() {
+        Path file = r2UploadService.download(R2_KEY);
+
+        if (file == null) {
+            log.warn("US dashboard file not found in R2: {}", R2_KEY);
+            return List.of();
+        }
+
+        try {
+            String json = Files.readString(file);
+            DashboardUsStock[] stocks =
+                    objectMapper.readValue(json, DashboardUsStock[].class);
+
+            return stocks == null ? List.of() : Arrays.asList(stocks);
+
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to read US dashboard from R2", e);
+
+        } finally {
+            try {
+                Files.deleteIfExists(file);
+            } catch (IOException e) {
+                log.warn("Could not delete temporary US dashboard file: {}", file, e);
+            }
+        }
+    }
+
 }

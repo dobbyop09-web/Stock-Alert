@@ -15,7 +15,7 @@ public class PortfolioHolding {
 
     private String symbol;
 
-    private Integer quantity;
+    private BigDecimal quantity;
 
     private BigDecimal buyPrice;
 
