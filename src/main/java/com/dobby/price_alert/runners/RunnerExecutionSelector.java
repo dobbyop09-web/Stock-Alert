@@ -20,7 +20,8 @@ public class RunnerExecutionSelector {
             "fii-data",
             "index-options",
             "oi-data",
-            "index-data"
+            "index-data",
+            "yahoo"
     );
 
     private final boolean manualMode;

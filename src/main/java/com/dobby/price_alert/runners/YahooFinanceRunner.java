@@ -5,6 +5,7 @@ import com.dobby.price_alert.service.*;
 import com.dobby.price_alert.service.DashboardUsJsonService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -38,8 +39,15 @@ public class YahooFinanceRunner implements CommandLineRunner {
     @Value("${app.runners.yahoo.enforce-time-restriction:false}")
     private boolean enforceTimeRestriction;
 
+    @Autowired
+    private RunnerExecutionSelector runnerExecutionSelector;
+
     @Override
     public void run(String... args) {
+        if (!runnerExecutionSelector.shouldRun("yahoo")) {
+            log.info("Skipping Yahoo Finance Runner in manual execution mode.");
+            return;
+        }
 
         if (enforceTimeRestriction) {
 
