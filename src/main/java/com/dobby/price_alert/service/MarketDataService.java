@@ -1,6 +1,5 @@
 package com.dobby.price_alert.service;
 
-import com.dobby.price_alert.client.BseClient;
 import com.dobby.price_alert.client.NSEClient;
 import com.dobby.price_alert.dto.MarketData;
 import com.dobby.price_alert.dto.bse.BseQuoteResponse;
@@ -10,7 +9,6 @@ import com.dobby.price_alert.dto.nse.NseResponse;
 import com.dobby.price_alert.dto.nse.TradeInfo;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.yaml.snakeyaml.error.Mark;
 
 import java.math.BigDecimal;
 
@@ -20,8 +18,6 @@ public class MarketDataService {
     @Autowired
     private NSEClient nseClient;
 
-    @Autowired
-    private BseClient bseClient;
 
     public MarketData getMarketData(String symbol) {
         NseResponse response = nseClient.getPriceDetails(symbol, "EQ");
@@ -51,18 +47,6 @@ public class MarketDataService {
                 .build();
     }
 
-    public MarketData getMarketDataFromBse(String scriptCode) {
-        BseQuoteResponse response = bseClient.getBseData(scriptCode);
-        // Process the BseQuoteResponse and return a MarketData object
-        return MarketData.builder()
-                .companyName(response.getCmpname().getFullN())
-                .currentPrice(response.getHeader().getLtp().doubleValue())
-                .marketCap(0)
-                .previousPrice(response.getHeader().getPrevClose().doubleValue())
-                .changePercent(response.getCurrRate().getPcChg().doubleValue())
-                .dayLow(response.getHeader().getLow().doubleValue())
-                .build();
-    }
 
     private boolean isValidResponse(NseResponse response) {
         return response != null

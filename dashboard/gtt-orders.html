@@ -1336,6 +1336,23 @@ async function loadCompanyLogos() {
     return Array.from(new Set(brokers));
   }
 
+  // Broker id ("kotak" | "zerodha") that a triggered GTT should be recorded under in Holdings /
+  // Closed Transactions. Must match the ids used in admin.html (BROKERS).
+  function getTriggerBrokerOptions(o) {
+    const opts = [];
+    if (isKotakOrder(o))   opts.push("kotak");
+    if (isZerodhaOrder(o)) opts.push("zerodha");
+    return opts;
+  }
+  function resolveTriggerBroker(o, chosen) {
+    const opts = getTriggerBrokerOptions(o);
+    if (chosen && opts.includes(chosen)) return chosen;
+    if (opts.length === 1) return opts[0];
+    if (opts.length > 1 && opts.includes(brokerScope)) return brokerScope;
+    if (opts.length > 1) return opts[0];
+    return brokerScope === "kotak" || brokerScope === "zerodha" ? brokerScope : "zerodha";
+  }
+
   function isPrimaryBrokerOrder(o) {
     const brokers = getOrderBrokers(o);
     if (!brokers.length) return true;
@@ -1967,6 +1984,15 @@ async function loadCompanyLogos() {
       primaryCls = "btn-confirm-holdings"; primaryBtn = "Yes, Add to Holdings";
     }
 
+    if ((action === "trigger-buy" || action === "trigger-sell") && getTriggerBrokerOptions(currentOrder).length > 1) {
+      const def = resolveTriggerBroker(currentOrder);
+      msg += `<div style="margin-top:12px;display:flex;align-items:center;gap:8px">
+                <label for="triggerBrokerSelect" style="font-size:12px;color:#8fa3bc">This GTT is on both brokers. Executed on:</label>
+                <select id="triggerBrokerSelect" style="background:#0e1d2b;color:#dce8f4;border:1px solid rgba(255,255,255,.12);border-radius:6px;padding:5px 8px">
+                  <option value="kotak"${def === "kotak" ? " selected" : ""}>Kotak</option>
+                  <option value="zerodha"${def === "zerodha" ? " selected" : ""}>Zerodha</option>
+                </select></div>`;
+    }
     msgEl.innerHTML = msg;
     actionsEl.innerHTML = `
       <button class="btn-back" id="confirmBack">← Back</button>
@@ -1984,6 +2010,8 @@ async function loadCompanyLogos() {
     btn.disabled = true;
     btn.textContent = "Processing…";
     const orderId = currentOrder.id;
+    const brokerSel = document.getElementById("triggerBrokerSelect");
+    const triggerBroker = resolveTriggerBroker(currentOrder, brokerSel ? brokerSel.value : "");
 
     try {
       if (action === "cancel") {
@@ -2001,6 +2029,7 @@ async function loadCompanyLogos() {
         await mutatePortfolio(p => {
           p.closedTransactions.push({
             symbol:            currentOrder.symbol,
+            broker:            triggerBroker,
             quantity:          parseFloat(currentOrder.quantity) || 1,
             buyPrice:          isFinite(buyPrice) ? buyPrice : null,
             sellPrice:         sellPrice,
@@ -2020,9 +2049,13 @@ async function loadCompanyLogos() {
         const buyDate  = todayISO();
         await mutatePortfolio(p => {
           const symbol = (currentOrder.symbol || "").trim().toUpperCase();
-          const existingIndex = p.holdings.findIndex(h => (h.symbol || "").trim().toUpperCase() === symbol);
+          // Holdings are stored one row per stock + broker (see admin.html). Rows saved without a
+          // broker are treated as Zerodha there, so do the same here.
+          const existingIndex = p.holdings.findIndex(h =>
+            (h.symbol || "").trim().toUpperCase() === symbol &&
+            (h.broker === "kotak" ? "kotak" : "zerodha") === triggerBroker);
           if (existingIndex !== -1) {
-            // Same stock already in holdings — merge into one entry instead of
+            // Same stock already in holdings at this broker — merge into one entry instead of
             // creating a duplicate row. Cost basis becomes the quantity-weighted
             // average of the old and new lots; every individual purchase is kept
             // in `lots` so the transaction history isn't lost.
@@ -2046,6 +2079,7 @@ async function loadCompanyLogos() {
           } else {
             p.holdings.push({
               symbol:   currentOrder.symbol,
+              broker:   triggerBroker,
               quantity: quantity,
               buyPrice: buyPrice,
               buyDate:  buyDate
@@ -2344,6 +2378,14 @@ async function loadCompanyLogos() {
 
     prev.innerHTML = `<strong>${esc(gttType.toUpperCase())} ${esc(qty)} shares</strong> of <strong>${esc(sym)}</strong> on ${esc(exch)} when price is <span class="preview-cond">${condOp} ${cs(sym)}${fmtPrice(cond)}</span>. Amount required: <strong>${cs(sym)}${amountRequired.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>. ${target ? `Target order at <span class="preview-action">${cs(sym)}${fmtPrice(target)}</span>.` : "Order places at market price."}`;
   };
+
+  // A GTT lives on one broker only: ticking Kotak unticks Zerodha and vice versa.
+  [["gttKotakBroker", "gttZerodhaBroker"], ["editKotakBroker", "editZerodhaBroker"]].forEach(([kId, zId]) => {
+    const k = document.getElementById(kId), z = document.getElementById(zId);
+    if (!k || !z) return;
+    k.addEventListener("change", () => { if (k.checked) z.checked = false; });
+    z.addEventListener("change", () => { if (z.checked) k.checked = false; });
+  });
 
   document.getElementById("createGttBtn").addEventListener("click", () => {
     document.getElementById("gttKotakBroker").checked = false;

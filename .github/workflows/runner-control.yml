@@ -66,12 +66,12 @@ jobs:
             runner="$(echo "$runner" | xargs)"
 
             case "$runner" in
-              fii-data|index-options|oi-data|index-data)
+              fii-data|index-options|oi-data|index-data|yahoo)
                 echo "Selected runner: $runner"
                 ;;
               *)
                 echo "Invalid runner ID: '$runner'"
-                echo "Allowed IDs: fii-data,index-options,oi-data,index-data"
+                echo "Allowed IDs: fii-data,index-options,oi-data,index-data,yahoo"
                 exit 1
                 ;;
             esac
