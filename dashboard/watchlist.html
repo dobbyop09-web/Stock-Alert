@@ -2044,6 +2044,13 @@
           <span class="runner-option-desc">Market indices and India VIX history</span>
         </span>
       </label>
+       <label class="runner-option">
+        <input type="checkbox" value="yahoo" data-runner-id="yahoo">
+        <span class="runner-option-copy">
+          <span class="runner-option-name">Us Data Runner</span>
+          <span class="runner-option-desc">Yahoo Finance data update</span>
+        </span>
+      </label>
     </div>
 
     <div class="runner-status" id="runnerStatus" role="status" aria-live="polite" hidden></div>
@@ -2168,7 +2175,8 @@ const RUNNER_TRIGGER_KEY = '97c15c54-40bf-479a-a4e2-8c470506502c';
         'fii-data': 'FII Data',
         'index-options': 'Index Options',
         'oi-data': 'OI Data',
-        'index-data': 'Index Data'
+        'index-data': 'Index Data',
+        'yahoo':'Us Data Runner'
       }[id] || id));
 
       showRunnerStatus(
